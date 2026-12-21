@@ -28,6 +28,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         channel = Mock(spec=discord.VoiceChannel)
         self.voice = Mock(channel=channel, disconnect=AsyncMock())
         self.voice.is_paused.return_value = False
+        self.voice._connection = SimpleNamespace(dave_protocol_version=0, can_encrypt=False)
         self.user = SimpleNamespace(voice=SimpleNamespace(channel=channel))
         self.p = Player(SimpleNamespace(voice_client=self.voice))
         text = AsyncMock()
@@ -38,12 +39,11 @@ class Tests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.p.leave()
 
-    @patch('youtube.extract', return_value={'url': 'fresh'})
     @patch('youtube.source')
-    async def test_queue(self, source, extract):
+    async def test_queue(self, source):
         p = self.p
-        await p.enqueue(self.user, self.first, 'stream')
-        await p.enqueue(self.user, self.second, 'expired')
+        await p.enqueue(self.user, self.first)
+        await p.enqueue(self.user, self.second)
         await asyncio.sleep(0)
         self.assertEqual(len(p.panel.children), 6)
         self.assertIn('Two', p.listing())
@@ -65,7 +65,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(2):
             while not p.panel:
                 await asyncio.sleep(0.01)
-        source.assert_called_with('fresh', 25)
+        source.assert_called_with('https://youtu.be/ABCDEFGHIJL', 25)
         await p.control(self.user, 'stop')
         self.assertIsNone(p.current)
         self.assertFalse(p.queue)

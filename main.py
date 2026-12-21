@@ -63,7 +63,7 @@ async def play(i: discord.Interaction, link: str):
     url = youtube.canonical_url(link)
     await i.response.defer(ephemeral=True, thinking=True)
     info = await asyncio.wait_for(asyncio.to_thread(youtube.extract, url), 60)
-    result = await p.enqueue(i.user, Track.create(url, info, i), info['url'])
+    result = await p.enqueue(i.user, Track.create(url, info, i))
     await i.followup.send(result, ephemeral=True)
     await p.refresh()
 

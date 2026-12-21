@@ -49,40 +49,62 @@ class Player:
             raise ValueError('Зайди в тот же голосовой канал, что и бот.')
         return channel
 
-    async def enqueue(self, user, track, stream):
+    async def enqueue(self, user, track):
         async with self.lock:
             channel = self.check(user)
             if not self.voice:
-                await channel.connect(self_deaf=True, timeout=20)
+                await channel.connect(self_deaf=False, self_mute=False, timeout=20)
             if not user.voice or user.voice.channel != channel:
                 self.schedule_leave(300)
                 raise ValueError('Ты вышел из канала во время подключения.')
             if self.current:
                 self.queue.append(track)
                 return f'В очереди под №{len(self.queue)}: {track.link()}'
-            self.start(track, stream)
+            self.start(track)
             return 'Запускаю воспроизведение.'
 
-    def start(self, track, stream=None):
+    def start(self, track):
         if self.timer:
             self.timer.cancel()
+            self.timer = None
         self.current = track
-        self.task = asyncio.create_task(self.play(track, stream))
+        self.task = asyncio.create_task(self.play(track))
 
-    async def play(self, track, stream):
+    async def play(self, track):
         try:
-            if not stream:
-                info = await asyncio.wait_for(asyncio.to_thread(youtube.extract, track.url), 60)
-                stream = info['url']
-            done = asyncio.get_running_loop().create_future()
+            voice = self.voice
+
+            if not voice or not voice.is_connected():
+                raise RuntimeError('Нет подключения к Discord')
+
+            connection = voice._connection
+
+            # DAVE: дожидаемся готовности шифрования, но не блокируем запуск
+            # воспроизведения — иначе бот «зависает» на треке без звука.
+            if connection.dave_protocol_version > 0 and not connection.can_encrypt:
+                for _ in range(10):
+                    if connection.can_encrypt or not voice.is_connected():
+                        break
+                    await asyncio.sleep(0.5)
+
+            log.info('Воспроизведение %s (DAVE ready: %s)', track.url, connection.can_encrypt)
+
+            loop = asyncio.get_running_loop()
+            done = loop.create_future()
 
             def finish(error):
                 if not done.done():
                     done.set_result(error)
 
-            audio = youtube.source(stream, self.volume)
+            def after(error):
+                try:
+                    loop.call_soon_threadsafe(finish, error)
+                except RuntimeError:
+                    pass
+
+            audio = youtube.source(track.url, self.volume)
             try:
-                self.voice.play(audio, after=lambda err: done.get_loop().call_soon_threadsafe(finish, err))
+                self.voice.play(audio, after=after)
             except Exception:
                 audio.cleanup()
                 raise
@@ -92,6 +114,7 @@ class Player:
                 view.message = await track.channel.send(embed=self.embed(), view=view)
             except discord.HTTPException:
                 log.warning('Не удалось отправить панель управления')
+
             error = await done
             if error:
                 raise error
